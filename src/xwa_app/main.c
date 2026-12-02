@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "aeron/main.h"
 #include "aeron/aeron.h"
 #include "aeron/audio.h"
@@ -429,6 +432,43 @@ static int select_game_data(AeronVfs* vfs, char* selected, size_t selected_capac
 	}
 }
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+/* iOS: the game data is always the "xwa" folder in the app's Documents
+ * (Files > On My iPhone > OpenXWA > xwa). There is no folder picker. */
+static int resolve_ios_game_data(AeronVfs* vfs, char* selected, size_t selected_capacity, int* cancelled,
+								 char* error, size_t error_size) {
+	const char* home = SDL_getenv("HOME");
+	char        path[XWA_INSTALL_PATH_CAPACITY];
+
+	SDL_snprintf(path, sizeof path, "%s/Documents/xwa", home ? home : ".");
+	if (XwaInstall_ValidateGameData(vfs, path, selected, selected_capacity, error, error_size)) {
+		return 1;
+	}
+	{
+		static const AeronMessageBoxButton buttons[] = {
+			{ XWA_SETUP_QUIT, "Quit", 1, 1 },
+		};
+		char message[1536];
+		int  selected_button = -1;
+		const AeronMessageBoxOptions options = {
+			.kind = AERON_MESSAGE_BOX_WARNING,
+			.title = "X-Wing Alliance game files needed",
+			.message = message,
+			.buttons = buttons,
+			.button_count = sizeof buttons / sizeof buttons[0],
+		};
+		SDL_CreateDirectory(path);
+		SDL_snprintf(message, sizeof message,
+					 "Copy the contents of your X-Wing Alliance install folder (GOG or Steam) into "
+					 "Files > On My iPhone > OpenXWA > xwa, then open OpenXWA again.\n\n%s",
+					 error);
+		Aeron_ShowMessageBox(&options, &selected_button);
+	}
+	*cancelled = 1;
+	return 0;
+}
+#endif
+
 static int resolve_game_data(const XwaLaunchOptions* launch, const XwaHostConfig* host_config, char* selected,
 							 size_t selected_capacity, int* cancelled, char* error, size_t error_size) {
 	AeronVfs* vfs = Aeron_GetVfs();
@@ -438,6 +478,10 @@ static int resolve_game_data(const XwaLaunchOptions* launch, const XwaHostConfig
 		return XwaInstall_ValidateGameData(vfs, launch->game_data_path, selected, selected_capacity, error,
 										   error_size);
 	}
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+	(void)host_config;
+	return resolve_ios_game_data(vfs, selected, selected_capacity, cancelled, error, error_size);
+#endif
 	if (host_config->paths.game_data[0]) {
 		if (XwaInstall_ValidateGameData(vfs, host_config->paths.game_data, selected, selected_capacity, error,
 										error_size)) {

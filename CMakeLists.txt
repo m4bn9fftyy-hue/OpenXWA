@@ -505,7 +505,7 @@ target_compile_definitions(xwa PRIVATE OPENXWA_VERSION="${XWA_VERSION}")
 # 1 when the Mods tab can import mods (src/xwa_app/options/mods_import.c).
 target_compile_definitions(xwa PRIVATE XWA_HAS_MOD_IMPORT=$<BOOL:${XWA_BUILD_MOD_IMPORTER}>)
 
-if(APPLE)
+if(APPLE AND NOT IOS) # iOS: packaging/ios/build-ios.sh lays out the app
     set(XWA_MACOS_BUILD_VERSION "1" CACHE STRING
         "OpenXWA macOS bundle build version")
     if(NOT DEFINED XWA_MACOS_BUNDLE_IDENTIFIER)

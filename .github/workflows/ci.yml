@@ -1,9 +1,9 @@
 name: CI
 
+# Fork (iOS port): manual only, so pushes build the iOS app (ios.yml)
+# without also using the desktop runners or posting to Discord.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}

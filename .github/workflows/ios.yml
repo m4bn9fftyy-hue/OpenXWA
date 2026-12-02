@@ -1,0 +1,57 @@
+# OpenXWA for iPhone and iPad: builds an unsigned .ipa (packaging/ios/build-ios.sh)
+# on every push to main and publishes it to the "ios-latest" prerelease.
+# No game data is included.
+name: iOS IPA
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Tools
+        run: brew install cmake ninja || true
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/cache/ios/sources
+            build/cache/ios/host
+            build/cache/ios/build/shadercross
+          key: ios-deps-${{ hashFiles('aeron/packaging/dependencies/**', 'packaging/ios/build-ios.sh') }}
+      - name: Build
+        env:
+          XWA_IOS_BUILD_NUMBER: ${{ github.run_number }}
+        run: ./packaging/ios/build-ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenXWA-iOS-unsigned-ipa
+          path: build/artifacts/OpenXWA-iOS-unsigned.ipa
+      - name: Publish to "ios-latest"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-latest
+          name: OpenXWA for iOS (latest build)
+          prerelease: true
+          make_latest: false
+          body: |
+            Development build of OpenXWA for iPhone and iPad (run ${{ github.run_number }}, commit ${{ github.sha }}). Unsigned: sign and install with SideStore, AltStore, Sideloadly or LiveContainer.
+            Game data: copy the contents of your X-Wing Alliance install (GOG or Steam) into Files > On My iPhone > OpenXWA > xwa. No game data is included.
+            Not in this build yet: cutscene videos, the mod importer (import mods on a desktop build), touch controls (use a game controller).
+          files: build/artifacts/OpenXWA-iOS-unsigned.ipa
+          fail_on_unmatched_files: true

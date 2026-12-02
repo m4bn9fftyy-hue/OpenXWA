@@ -4,9 +4,10 @@ name: Discord
 # push events, because it can't skip tags: the development build moves the
 # "development" tag after every change, and Discord would show that as a
 # second copy of the same commits.
+# Fork (iOS port): manual only, so pushes build the iOS app (ios.yml)
+# without also using the desktop runners or posting to Discord.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions: {}
 
