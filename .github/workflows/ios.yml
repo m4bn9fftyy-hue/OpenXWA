@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel # Apple Silicon runners were unavailable (Dec 2)
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
