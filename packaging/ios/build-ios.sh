@@ -175,7 +175,9 @@ package_app() {
     rm -rf "${stage}"
     mkdir -p "${app}/Frameworks"
     cp "${exe}" "${app}/OpenXWA"
-    cp -R "$(dirname "${exe}")/resources" "${app}/resources"
+    # "game_resources" (main.c): a top-level "resources" folder makes codesign
+    # treat the app as a macOS bundle
+    cp -R "$(dirname "${exe}")/resources" "${app}/game_resources"
     if [[ -d "${build_root}/xwa/shaders" ]]; then
         cp -R "${build_root}/xwa/shaders" "${app}/shaders"
     else

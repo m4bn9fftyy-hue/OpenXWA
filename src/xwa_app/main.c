@@ -569,7 +569,14 @@ int main(int argc, char** argv) {
 	config.app_name = "OpenXWA";
 	config.app_version = OPENXWA_VERSION;
 	config.resource_root = launch.resource_root[0] ? launch.resource_root : NULL;
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+	/* Not "resources": on Apple's case-insensitive disks codesign takes a
+	 * Resources folder at the top of the app for a macOS-style bundle and
+	 * refuses to sign it */
+	config.resource_path = "game_resources";
+#else
 	config.resource_path = "resources";
+#endif
 	config.shader_path = "shaders";
 	config.window_title = "OpenXWA";
 	config.window_icon_bmp = xwa_window_icon_bmp;
