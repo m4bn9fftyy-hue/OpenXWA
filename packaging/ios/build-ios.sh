@@ -192,6 +192,10 @@ package_app() {
         -e "s/@BUILD@/${build_number}/" -e "s/@MIN_OS@/${ios_target}/" \
         "${script_dir}/Info.plist.in" > "${app}/Info.plist"
     plutil -lint "${app}/Info.plist"
+    # codesign takes any executable file in the bundle for code it must sign
+    # (the icon is executable in the repo): only the program stays executable
+    find "${app}" -type f ! -path "${app}/OpenXWA" ! -name "*.dylib" -exec chmod a-x {} +
+    xattr -cr "${app}"
     for lib in "${app}"/Frameworks/*.dylib; do
         codesign --force --sign - --timestamp=none "${lib}"
     done
