@@ -152,6 +152,7 @@ build_openxwa() {
     # CMake leaves CMAKE_SYSTEM_PROCESSOR empty for iOS; Aeron's imgbake
     # (configured even without the tools) needs it
     cmake -S "${repo_root}" -B "${build_root}/xwa" "${device_cmake[@]}" -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+        "-DCMAKE_C_FLAGS=-isystem ${script_dir}/include" "-DCMAKE_CXX_FLAGS=-isystem ${script_dir}/include" \
         "-DCMAKE_PREFIX_PATH=${device_prefix}" \
         "-DCMAKE_FIND_ROOT_PATH=${device_prefix}" \
         "-DSDL3_DIR=${device_prefix}/lib/cmake/SDL3" \
