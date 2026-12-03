@@ -1,3 +1,73 @@
+# OpenXWA for iPhone (unofficial fork)
+
+This fork adds an **iPhone build** of [OpenXWA](https://github.com/elyosh/OpenXWA), elyosh's open-source reimplementation of *Star Wars: X-Wing Alliance*. It's a personal project, built for an iPhone Duo with a GameSir G8+ controller, and shared in case it's useful to someone else. Everything below the line is the original OpenXWA README.
+
+> **About how this was made:** almost all of the iOS code and build work in this fork was done by [Claude Code](https://claude.com/claude-code), Anthropic's AI coding agent. The maintainer has no coding experience: he chose what to build, tested every build on his own phone and sent back the logs. Read the code with that in mind, and please report iPhone problems here, not to OpenXWA.
+
+**You need your own copy of X-Wing Alliance (GOG or Steam). No game files are included.**
+
+## Status
+
+- The game runs natively on the iPhone (Metal through SDL3's GPU API), including the original missions and cutscenes.
+- **XWA Upgrade 2025** works when imported with OpenXWA's Mod Importer on Windows and copied over (see below).
+- **Controller first.** A full gamepad layout is built in (below). It's new and still being tested. There are no touch flight controls; touch works as the pointer in the menus.
+- It's early: expect bugs.
+
+## Install
+
+You need iOS 17 or newer. The app isn't on the App Store, so you sideload it yourself.
+
+- **LiveContainer (the way it's tested):** in LiveContainer, tap **+**, choose the URL option, and paste:
+
+  ```
+  https://github.com/m4bn9fftyy-hue/OpenXWA/releases/download/ios-latest/OpenXWA-iOS-unsigned.ipa
+  ```
+
+  To update, do the same and choose to replace the existing app.
+- **SideStore, AltStore, Feather or Sideloadly:** download `OpenXWA-iOS-unsigned.ipa` from the [ios-latest release](https://github.com/m4bn9fftyy-hue/OpenXWA/releases/tag/ios-latest) and sign it with your tool.
+
+## Copy your game files
+
+- **The game:** copy everything inside your complete X-Wing Alliance install (the folder with `XWINGALLIANCE.EXE`) into a folder named **`xwa`** in the app's files, so it's `OpenXWA › xwa › XWINGALLIANCE.EXE` and so on.
+- **Mods (optional):** import a mod such as XWA Upgrade 2025 with OpenXWA's **Mod Importer** on Windows (in OpenXWA Options › Mods). The importer isn't in the iPhone build. Then copy the imported mod's folder into **`OpenXWA › mods`**, and pick it in Options › Mods on the phone.
+
+## Controls
+
+**Menus:** left stick moves the pointer, **Cross** clicks, **Circle** goes back, **Options** = Esc. Touch works too. A **three-finger tap** shows or hides the keyboard, for typing a pilot name.
+
+**Flight:** a tap (quick press) and a hold each have an action. **L2 held** gives a second layer, and **Triangle held** gives the wingman orders.
+
+| Control | Tap | Hold |
+| --- | --- | --- |
+| Left stick | pitch / yaw | |
+| Right stick ←→ / ↑↓ | roll / throttle up–down | |
+| R2 | fire | |
+| R1 | change weapon | firing mode |
+| L1 | countermeasure | beam on/off |
+| L2 | target in sights | second layer |
+| Cross | nearest fighter | craft attacking me |
+| Circle | next target | previous target |
+| Square | attacker of my target | incoming warhead |
+| Triangle | mission objective | wingman orders |
+| D-pad ↑ / ↓ | laser / shield recharge | shields → lasers / lasers → shields |
+| D-pad ← / → | shield settings / convergence | beam recharge / all lasers → shields |
+| L3 / R3 | match speed / padlock | full throttle / cockpit–external view |
+| Options / Share | game menu / on-screen buttons | — / reference sheet |
+
+**On screen (flight):** a column of small buttons fades in when you touch the screen: **?** (the full reference sheet, with the L2 layer and wingman orders), **Approve/Hyperspace**, Gear, Dock, Pick up, Release, and Eject (tap twice). Holding **Share** also opens the reference sheet.
+
+The layout draws on Saving Content's XWA quick reference guide, *Star Wars: Squadrons*' pad layout, and community XWA controller profiles.
+
+## What this fork changes
+
+- An iOS build script and GitHub Actions workflow ([`packaging/ios/`](packaging/ios/), [`.github/workflows/ios.yml`](.github/workflows/ios.yml)), so no Mac is needed.
+- iOS-only code in `src/xwa_app/main.c` (controller scheme, keyboard, focus), and `src/xwa_app/ios_overlay.m` (on-screen buttons and reference sheet).
+- A small patch to the Aeron engine (`packaging/ios/aeron-ios.patch`).
+
+All credit for OpenXWA itself goes to [elyosh](https://github.com/elyosh/OpenXWA) and its contributors. Licensed under the GPL-3.0, like OpenXWA. Star Wars and X-Wing are trademarks of Lucasfilm Ltd.; this project isn't affiliated with or endorsed by Lucasfilm, Disney or the OpenXWA authors.
+
+---
+
 # OpenXWA
 
 [![GitHub Release](https://img.shields.io/github/v/release/elyosh/OpenXWA)](https://github.com/elyosh/OpenXWA/releases/latest)
