@@ -445,6 +445,7 @@ static int select_game_data(AeronVfs* vfs, char* selected, size_t selected_capac
 #include <SDL3/SDL_timer.h>
 #include "xwa/flight/flight_display.h"
 #include "xwa_runtime/input/actions.h"
+#include "ios_overlay.h"
 #include "aeron/log.h"
 #include <SDL3/SDL_properties.h>
 #include <objc/message.h>
@@ -487,50 +488,106 @@ static bool SDLCALL ios_keyboard_toggle(void* userdata, SDL_Event* event) {
 	return true;
 }
 
-/* iOS controller support (a G8+, DualShock, Xbox or MFi pad).
- *
- * Anywhere: Start/Options = Esc (the game menu; with the left trigger held in
- * flight: Pause).
+/* iOS controller support (a G8+, DualShock, Xbox or MFi pad), with the
+ * on-screen buttons and reference sheet of ios_overlay.m. The scheme is
+ * written out in the sheet (ios_overlay.m) and in the project notes.
  *
  * Menus (not flying, a menu over the flight, or the OpenXWA Options window):
- * left stick moves the pointer, Cross/A clicks, Square/X right-clicks,
- * Circle/B = Esc.
+ * left stick moves the pointer, Cross clicks, Square right-clicks, Circle and
+ * Options = Esc.
  *
- * Flight: the base layer is the shipped gamepad profile
- * (resources/remaster/config.yaml, gamepad_defaults). Here: the right stick's
- * up and down step the throttle (repeating while held), and holding the left
- * trigger gives every button a second action (ios_shift_layer), the base
- * bindings of those buttons held back meanwhile
- * (XwaControllerMapping_SetGamepadMask). */
+ * Flight: the shipped gamepad profile (resources/remaster/config.yaml) gives
+ * only the sticks and the fire trigger. Every button is read here: a tap
+ * (released before IOS_HOLD_NS) and a hold each have an action, L2 held gives
+ * a second layer, and Triangle held gives the wingman orders. Actions go to
+ * the game through XwaControllerMapping_PressAction. */
+#define IOS_HOLD_NS 350000000ull
+
 static float ios_pad_x = -1.0f, ios_pad_y = -1.0f;
 static uint64_t ios_pad_last_ns;
 
-static const struct {
-	SDL_GamepadButton button;
-	XwaInputAction action;
-} ios_shift_layer[] = {
-	{ SDL_GAMEPAD_BUTTON_SOUTH, XWA_INPUT_ACTION_TARGET_OBJECTIVE },
-	{ SDL_GAMEPAD_BUTTON_WEST, XWA_INPUT_ACTION_CYCLE_FIRING_MODE },
-	{ SDL_GAMEPAD_BUTTON_NORTH, XWA_INPUT_ACTION_LASER_CONVERGENCE_OR_ZOOM_MAP_TARGET },
-	{ SDL_GAMEPAD_BUTTON_EAST, XWA_INPUT_ACTION_COMM_ATTACK_TARGET },
-	{ SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, XWA_INPUT_ACTION_TARGET_NEWEST },
-	{ SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, XWA_INPUT_ACTION_TARGET_INCOMING_WARHEAD },
-	{ SDL_GAMEPAD_BUTTON_DPAD_UP, XWA_INPUT_ACTION_CYCLE_LASER_RECHARGE_RATE },
-	{ SDL_GAMEPAD_BUTTON_DPAD_DOWN, XWA_INPUT_ACTION_CYCLE_SHIELD_RECHARGE_RATE },
-	{ SDL_GAMEPAD_BUTTON_DPAD_LEFT, XWA_INPUT_ACTION_XFER_SHIELDS_TO_LASERS },
-	{ SDL_GAMEPAD_BUTTON_DPAD_RIGHT, XWA_INPUT_ACTION_XFER_LASERS_TO_SHIELDS },
-	{ SDL_GAMEPAD_BUTTON_LEFT_STICK, XWA_INPUT_ACTION_CYCLE_BEAM_RECHARGE_RATE },
-	{ SDL_GAMEPAD_BUTTON_RIGHT_STICK, XWA_INPUT_ACTION_TOGGLE_COCKPIT },
-	{ SDL_GAMEPAD_BUTTON_TOUCHPAD, XWA_INPUT_ACTION_TARGET_COMPONENT_NEXT },
-	{ SDL_GAMEPAD_BUTTON_BACK, XWA_INPUT_ACTION_COMM_REINFORCEMENTS },
-	{ SDL_GAMEPAD_BUTTON_START, XWA_INPUT_ACTION_PAUSE },
+enum { IOS_CTX_BASE, IOS_CTX_L2, IOS_CTX_ORDERS };
+/* Stand-ins for the host's own actions (the Share button). */
+enum { IOS_HOST_BUTTONS = -1, IOS_HOST_SHEET = -2 };
+
+static const int ios_tap[3][SDL_GAMEPAD_BUTTON_COUNT] = {
+	[IOS_CTX_BASE] = {
+		[SDL_GAMEPAD_BUTTON_SOUTH] = XWA_INPUT_ACTION_TARGET_NEAREST_FIGHTER,
+		[SDL_GAMEPAD_BUTTON_EAST] = XWA_INPUT_ACTION_TARGET_NEXT,
+		[SDL_GAMEPAD_BUTTON_WEST] = XWA_INPUT_ACTION_TARGET_ATTACKER_OF_TARGET,
+		[SDL_GAMEPAD_BUTTON_NORTH] = XWA_INPUT_ACTION_TARGET_OBJECTIVE,
+		[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER] = XWA_INPUT_ACTION_CYCLE_WEAPON,
+		[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER] = XWA_INPUT_ACTION_FIRE_COUNTERMEASURE_OR_CENTER_MAP_TARGET,
+		[SDL_GAMEPAD_BUTTON_LEFT_STICK] = XWA_INPUT_ACTION_MATCH_SPEED_OR_TYPE_MESSAGE,
+		[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = XWA_INPUT_ACTION_TOGGLE_PADLOCK,
+		[SDL_GAMEPAD_BUTTON_DPAD_UP] = XWA_INPUT_ACTION_CYCLE_LASER_RECHARGE_RATE,
+		[SDL_GAMEPAD_BUTTON_DPAD_DOWN] = XWA_INPUT_ACTION_CYCLE_SHIELD_RECHARGE_RATE,
+		[SDL_GAMEPAD_BUTTON_DPAD_LEFT] = XWA_INPUT_ACTION_CYCLE_SHIELD_MODE,
+		[SDL_GAMEPAD_BUTTON_DPAD_RIGHT] = XWA_INPUT_ACTION_LASER_CONVERGENCE_OR_ZOOM_MAP_TARGET,
+		[SDL_GAMEPAD_BUTTON_BACK] = IOS_HOST_BUTTONS,
+	},
+	[IOS_CTX_L2] = {
+		[SDL_GAMEPAD_BUTTON_SOUTH] = XWA_INPUT_ACTION_TARGET_NEWEST,
+		[SDL_GAMEPAD_BUTTON_EAST] = XWA_INPUT_ACTION_TARGET_NEXT_BUOY,
+		[SDL_GAMEPAD_BUTTON_WEST] = XWA_INPUT_ACTION_TARGET_NEXT_FRIENDLY,
+		[SDL_GAMEPAD_BUTTON_NORTH] = XWA_INPUT_ACTION_TARGET_NEXT_ENEMY,
+		[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER] = XWA_INPUT_ACTION_SWITCH_SEAT,
+		[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER] = XWA_INPUT_ACTION_TOGGLE_S_FOILS,
+		[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = XWA_INPUT_ACTION_LOOK_CENTER,
+		[SDL_GAMEPAD_BUTTON_DPAD_UP] = XWA_INPUT_ACTION_MAP_MODE,
+		[SDL_GAMEPAD_BUTTON_DPAD_DOWN] = XWA_INPUT_ACTION_WINGMAN_COMMAND_PAGE,
+		[SDL_GAMEPAD_BUTTON_DPAD_LEFT] = XWA_INPUT_ACTION_TARGET_COMPONENT_PREV,
+		[SDL_GAMEPAD_BUTTON_DPAD_RIGHT] = XWA_INPUT_ACTION_TARGET_COMPONENT_NEXT,
+		[SDL_GAMEPAD_BUTTON_BACK] = IOS_HOST_SHEET,
+	},
+	[IOS_CTX_ORDERS] = {
+		[SDL_GAMEPAD_BUTTON_SOUTH] = XWA_INPUT_ACTION_COMM_ATTACK_TARGET,
+		[SDL_GAMEPAD_BUTTON_EAST] = XWA_INPUT_ACTION_COMM_COVER_ME,
+		[SDL_GAMEPAD_BUTTON_WEST] = XWA_INPUT_ACTION_COMM_IGNORE_TARGET,
+		[SDL_GAMEPAD_BUTTON_DPAD_UP] = XWA_INPUT_ACTION_COMM_REPORT_IN,
+		[SDL_GAMEPAD_BUTTON_DPAD_DOWN] = XWA_INPUT_ACTION_COMM_WAIT,
+		[SDL_GAMEPAD_BUTTON_DPAD_LEFT] = XWA_INPUT_ACTION_COMM_EVADE,
+		[SDL_GAMEPAD_BUTTON_DPAD_RIGHT] = XWA_INPUT_ACTION_COMM_GO,
+		[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER] = XWA_INPUT_ACTION_COMM_REINFORCEMENTS,
+		[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER] = XWA_INPUT_ACTION_COMM_GO_HOME,
+		[SDL_GAMEPAD_BUTTON_LEFT_STICK] = XWA_INPUT_ACTION_COMM_RESUPPLY,
+	},
 };
-enum { IOS_SHIFT_COUNT = sizeof ios_shift_layer / sizeof ios_shift_layer[0] };
-/* A second-layer press waiting for its button's release. */
+static const int ios_hold[3][SDL_GAMEPAD_BUTTON_COUNT] = {
+	[IOS_CTX_BASE] = {
+		[SDL_GAMEPAD_BUTTON_SOUTH] = XWA_INPUT_ACTION_TARGET_MY_ATTACKERS,
+		[SDL_GAMEPAD_BUTTON_EAST] = XWA_INPUT_ACTION_TARGET_PREV,
+		[SDL_GAMEPAD_BUTTON_WEST] = XWA_INPUT_ACTION_TARGET_INCOMING_WARHEAD,
+		[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER] = XWA_INPUT_ACTION_CYCLE_FIRING_MODE,
+		[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER] = XWA_INPUT_ACTION_TOGGLE_BEAM,
+		[SDL_GAMEPAD_BUTTON_LEFT_STICK] = XWA_INPUT_ACTION_THROTTLE_FULL,
+		[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = XWA_INPUT_ACTION_TOGGLE_EXTERNAL_CAMERA,
+		[SDL_GAMEPAD_BUTTON_DPAD_UP] = XWA_INPUT_ACTION_XFER_SHIELDS_TO_LASERS,
+		[SDL_GAMEPAD_BUTTON_DPAD_DOWN] = XWA_INPUT_ACTION_XFER_LASERS_TO_SHIELDS,
+		[SDL_GAMEPAD_BUTTON_DPAD_LEFT] = XWA_INPUT_ACTION_CYCLE_BEAM_RECHARGE_RATE,
+		[SDL_GAMEPAD_BUTTON_DPAD_RIGHT] = XWA_INPUT_ACTION_XFER_ALL_LASERS_TO_SHIELDS,
+		[SDL_GAMEPAD_BUTTON_BACK] = IOS_HOST_SHEET,
+	},
+	[IOS_CTX_L2] = {
+		[SDL_GAMEPAD_BUTTON_WEST] = XWA_INPUT_ACTION_TARGET_PREV_FRIENDLY,
+		[SDL_GAMEPAD_BUTTON_NORTH] = XWA_INPUT_ACTION_TARGET_PREV_ENEMY,
+	},
+};
+
+/* One button's press in flight: its context, and the action it holds down
+ * (held, look and roll actions last until the button comes up). */
 static struct {
-	int down;
+	int down, menu, decided, ctx;
+	uint64_t t0;
+	XwaInputAction held;
 	uint32_t press;
-} ios_shift_held[IOS_SHIFT_COUNT];
+} ios_btn[SDL_GAMEPAD_BUTTON_COUNT];
+/* L2 and Triangle as modifiers: a tap counts only if nothing was pressed
+ * with them. */
+static struct {
+	int down, used;
+	uint64_t t0;
+} ios_l2, ios_tri;
 static int ios_esc_down;
 
 static SDL_Window* ios_pad_window(void) {
@@ -555,12 +612,11 @@ static int ios_pad_menu_mode(void) {
 	return !XwaPort_InFlight() || FlightDisplay_IsFrontendModalActive() || XwaOptionsWindow_Open();
 }
 
-static int ios_pad_shift_held(SDL_Gamepad* pad) {
-	return pad && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16384;
-}
-
 static void ios_pad_key(SDL_Window* window, int down) {
 	SDL_Event e;
+	if (down == ios_esc_down)
+		return;
+	ios_esc_down = down;
 	SDL_zero(e);
 	e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 	e.key.timestamp = SDL_GetTicksNS();
@@ -599,54 +655,145 @@ static void ios_pad_click(SDL_Window* window, Uint8 button, int down) {
 	SDL_PushEvent(&e);
 }
 
+/* Sends an action to the game. Held, look and roll actions stay down until
+ * the button comes up; the rest are one command. */
+static void ios_pad_fire(int button, int action) {
+	if (action == IOS_HOST_BUTTONS) {
+		IosOverlay_ToggleButtons();
+		return;
+	}
+	if (action == IOS_HOST_SHEET) {
+		IosOverlay_ToggleSheet();
+		return;
+	}
+	if (action <= XWA_INPUT_ACTION_NONE)
+		return;
+	const XwaInputActionKind kind = XwaInputActions_Kind((XwaInputAction)action);
+	const uint32_t press = XwaControllerMapping_PressAction((XwaInputAction)action);
+	if (button >= 0 && (kind == XWA_INPUT_ACTION_KIND_HELD || kind == XWA_INPUT_ACTION_KIND_LOOK ||
+						kind == XWA_INPUT_ACTION_KIND_ROLL)) {
+		ios_btn[button].held = (XwaInputAction)action;
+		ios_btn[button].press = press;
+	} else {
+		XwaControllerMapping_ReleaseAction((XwaInputAction)action, press);
+	}
+}
+
+static void ios_pad_flight_down(SDL_Window* window, int b, uint64_t now) {
+	if (b == SDL_GAMEPAD_BUTTON_START) {
+		if (ios_l2.down) {
+			ios_l2.used = 1;
+			ios_pad_fire(-1, XWA_INPUT_ACTION_PAUSE);
+		} else {
+			ios_pad_key(window, 1);
+		}
+		ios_btn[b].decided = 1;
+		return;
+	}
+	if (b == SDL_GAMEPAD_BUTTON_NORTH && !ios_l2.down && !ios_tri.down) {
+		ios_tri.down = 1;
+		ios_tri.used = 0;
+		ios_tri.t0 = now;
+		ios_btn[b].decided = 1;
+		return;
+	}
+	int ctx = IOS_CTX_BASE;
+	if (ios_l2.down) {
+		ctx = IOS_CTX_L2;
+		ios_l2.used = 1;
+	} else if (ios_tri.down) {
+		ctx = IOS_CTX_ORDERS;
+		ios_tri.used = 1;
+	}
+	ios_btn[b].ctx = ctx;
+	ios_btn[b].t0 = now;
+	ios_btn[b].decided = 0;
+	/* Without a hold action, act at once. */
+	if (!ios_hold[ctx][b]) {
+		ios_btn[b].decided = 1;
+		ios_pad_fire(b, ios_tap[ctx][b]);
+	}
+}
+
+static void ios_pad_flight_up(SDL_Window* window, int b, uint64_t now) {
+	if (b == SDL_GAMEPAD_BUTTON_START) {
+		ios_pad_key(window, 0);
+		return;
+	}
+	if (b == SDL_GAMEPAD_BUTTON_NORTH && ios_tri.down) {
+		ios_tri.down = 0;
+		if (!ios_tri.used && now - ios_tri.t0 < IOS_HOLD_NS)
+			ios_pad_fire(-1, ios_tap[IOS_CTX_BASE][b]);
+		return;
+	}
+	if (!ios_btn[b].decided)
+		ios_pad_fire(-1, ios_tap[ios_btn[b].ctx][b]);
+}
+
 static bool SDLCALL ios_pad_buttons(void* userdata, SDL_Event* event) {
 	(void)userdata;
+	if (event->type == SDL_EVENT_FINGER_DOWN) {
+		IosOverlay_Touched();
+		return true;
+	}
 	if (event->type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event->type != SDL_EVENT_GAMEPAD_BUTTON_UP)
 		return true;
 	const int down = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-	const int button = event->gbutton.button;
+	const int b = event->gbutton.button;
 	SDL_Window* window = ios_pad_window();
-	if (!window)
+	if (!window || b < 0 || b >= SDL_GAMEPAD_BUTTON_COUNT)
 		return true;
-	const int menus = ios_pad_menu_mode();
-	SDL_Gamepad* pad = SDL_GetGamepadFromID(event->gbutton.which);
+	const uint64_t now = SDL_GetTicksNS();
+	IosOverlay_ControllerUsed();
 
-	/* The second layer: pressed while the left trigger is held, in flight;
-	 * released whenever the button comes up. */
-	for (int i = 0; i < IOS_SHIFT_COUNT; ++i) {
-		if (ios_shift_layer[i].button != button)
-			continue;
-		if (down && !menus && ios_pad_shift_held(pad) && !ios_shift_held[i].down) {
-			ios_shift_held[i].down = 1;
-			ios_shift_held[i].press = XwaControllerMapping_PressAction(ios_shift_layer[i].action);
+	if (down) {
+		if (ios_btn[b].down)
+			return true;
+		ios_btn[b].down = 1;
+		/* Circle closes the reference sheet first. */
+		if (b == SDL_GAMEPAD_BUTTON_EAST && IosOverlay_SheetVisible()) {
+			IosOverlay_HideSheet();
+			ios_btn[b].menu = 1;
+			ios_btn[b].decided = 1;
 			return true;
 		}
-		if (!down && ios_shift_held[i].down) {
-			ios_shift_held[i].down = 0;
-			XwaControllerMapping_ReleaseAction(ios_shift_layer[i].action, ios_shift_held[i].press);
+		ios_btn[b].menu = ios_pad_menu_mode();
+		if (!ios_btn[b].menu) {
+			ios_pad_flight_down(window, b, now);
 			return true;
 		}
+		ios_btn[b].decided = 1;
+	} else {
+		if (!ios_btn[b].down)
+			return true;
+		ios_btn[b].down = 0;
+		if (ios_btn[b].held) {
+			XwaControllerMapping_ReleaseAction(ios_btn[b].held, ios_btn[b].press);
+			ios_btn[b].held = XWA_INPUT_ACTION_NONE;
+		}
+		if (!ios_btn[b].menu) {
+			ios_pad_flight_up(window, b, now);
+			return true;
+		}
+		if (IosOverlay_SheetVisible() && b == SDL_GAMEPAD_BUTTON_EAST)
+			return true;
 	}
-	switch (button) {
+
+	/* Menus. */
+	switch (b) {
 		case SDL_GAMEPAD_BUTTON_START:
-			if (down != ios_esc_down) {
-				ios_esc_down = down;
-				ios_pad_key(window, down);
-			}
+		case SDL_GAMEPAD_BUTTON_EAST:
+			ios_pad_key(window, down);
 			break;
 		case SDL_GAMEPAD_BUTTON_SOUTH:
-			if (menus)
-				ios_pad_click(window, SDL_BUTTON_LEFT, down);
+			ios_pad_click(window, SDL_BUTTON_LEFT, down);
 			break;
 		case SDL_GAMEPAD_BUTTON_WEST:
-			if (menus)
-				ios_pad_click(window, SDL_BUTTON_RIGHT, down);
+			ios_pad_click(window, SDL_BUTTON_RIGHT, down);
 			break;
-		case SDL_GAMEPAD_BUTTON_EAST:
-			if (menus && down != ios_esc_down) {
-				ios_esc_down = down;
-				ios_pad_key(window, down);
-			}
+		case SDL_GAMEPAD_BUTTON_BACK:
+			if (down)
+				IosOverlay_ToggleSheet();
 			break;
 		default:
 			break;
@@ -685,8 +832,10 @@ static void ios_pad_keep_focus(SDL_Window* window, uint64_t now) {
 		((void (*)(void*, SEL))objc_msgSend)(uiwindow, sel_registerName("makeKeyWindow"));
 }
 
-static void ios_pad_throttle(SDL_Gamepad* pad, int shift, uint64_t now) {
-	static int held;			/* -1 up, 1 down, 0 centred */
+/* The right stick's up and down: one throttle step, repeating while held;
+ * with L2, full or zero once per push. */
+static void ios_pad_throttle(SDL_Gamepad* pad, uint64_t now) {
+	static int held; /* -1 up, 1 down, 0 centred */
 	static uint64_t next_ns;
 	const int ry = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
 	const int dir = ry < -19660 ? -1 : ry > 19660 ? 1 : 0;
@@ -694,10 +843,12 @@ static void ios_pad_throttle(SDL_Gamepad* pad, int shift, uint64_t now) {
 		held = 0;
 		return;
 	}
-	XwaInputAction action;
-	if (shift) {
+	IosOverlay_ControllerUsed();
+	int action;
+	if (ios_l2.down) {
+		ios_l2.used = 1;
 		if (held == dir)
-			return; /* full / zero: once per push */
+			return;
 		action = dir < 0 ? XWA_INPUT_ACTION_THROTTLE_FULL : XWA_INPUT_ACTION_THROTTLE_ZERO;
 	} else {
 		if (held == dir && now < next_ns)
@@ -706,7 +857,7 @@ static void ios_pad_throttle(SDL_Gamepad* pad, int shift, uint64_t now) {
 		action = dir < 0 ? XWA_INPUT_ACTION_THROTTLE_UP : XWA_INPUT_ACTION_THROTTLE_DOWN;
 	}
 	held = dir;
-	XwaControllerMapping_ReleaseAction(action, XwaControllerMapping_PressAction(action));
+	ios_pad_fire(-1, action);
 }
 
 /* Each frame, before Aeron reads the input. */
@@ -718,16 +869,18 @@ static void ios_pad_update(void) {
 	if (!window)
 		return;
 	ios_pad_keep_focus(window, now);
-	SDL_Gamepad* pad = ios_pad_gamepad();
+	static int attached;
+	if (!attached) {
+		void* uiwindow =
+			SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
+		if (uiwindow) {
+			IosOverlay_Attach(uiwindow);
+			attached = 1;
+		}
+	}
 	const int menus = ios_pad_menu_mode();
-	const int shift = pad && !menus && ios_pad_shift_held(pad);
-
-	/* The base bindings of the second layer's buttons rest while it is held. */
-	uint32_t mask = 0;
-	if (shift)
-		for (int i = 0; i < IOS_SHIFT_COUNT; ++i)
-			mask |= 1u << ios_shift_layer[i].button;
-	XwaControllerMapping_SetGamepadMask(mask);
+	IosOverlay_SetFlight(!menus);
+	SDL_Gamepad* pad = ios_pad_gamepad();
 
 	static uint64_t last_report_ns;
 	if (pad && now - last_report_ns > 5000000000ull) {
@@ -743,10 +896,32 @@ static void ios_pad_update(void) {
 	}
 	if (!pad)
 		return;
+
 	if (!menus) {
-		ios_pad_throttle(pad, shift, now);
+		/* L2 as a modifier: a tap (nothing pressed with it) targets the
+		 * craft in the sights. */
+		const int l2 = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16384;
+		if (l2 && !ios_l2.down) {
+			ios_l2.down = 1;
+			ios_l2.used = 0;
+			ios_l2.t0 = now;
+			IosOverlay_ControllerUsed();
+		} else if (!l2 && ios_l2.down) {
+			ios_l2.down = 0;
+			if (!ios_l2.used && now - ios_l2.t0 < IOS_HOLD_NS)
+				ios_pad_fire(-1, XWA_INPUT_ACTION_TARGET_IN_SIGHTS);
+		}
+		/* Holds that have reached their time. */
+		for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+			if (ios_btn[b].down && !ios_btn[b].menu && !ios_btn[b].decided &&
+				now - ios_btn[b].t0 >= IOS_HOLD_NS) {
+				ios_btn[b].decided = 1;
+				ios_pad_fire(b, ios_hold[ios_btn[b].ctx][b]);
+			}
+		ios_pad_throttle(pad, now);
 		return;
 	}
+	ios_l2.down = ios_tri.down = 0;
 
 	/* Menus: the left stick moves the pointer, half the screen width a second
 	 * at full tilt, squared for fine aim near the centre. */
@@ -768,6 +943,20 @@ static void ios_pad_update(void) {
 	ios_pad_x = SDL_clamp(ios_pad_x + ax * speed * dt, 0.0f, (float)(w - 1));
 	ios_pad_y = SDL_clamp(ios_pad_y + ay * speed * dt, 0.0f, (float)(h - 1));
 	SDL_WarpMouseInWindow(window, ios_pad_x, ios_pad_y);
+}
+
+/* Pressed on screen (ios_overlay.m). */
+void IosOverlay_ButtonPressed(IosOverlayButton button) {
+	static const XwaInputAction actions[] = {
+		[IOS_OVERLAY_APPROVE] = XWA_INPUT_ACTION_CONFIRM_OR_SWITCH_MAP_VIEW,
+		[IOS_OVERLAY_GEAR] = XWA_INPUT_ACTION_TOGGLE_LANDING_GEAR,
+		[IOS_OVERLAY_DOCK] = XWA_INPUT_ACTION_DOCK_WITH_TARGET,
+		[IOS_OVERLAY_PICK_UP] = XWA_INPUT_ACTION_PICK_UP_TARGET,
+		[IOS_OVERLAY_RELEASE] = XWA_INPUT_ACTION_RELEASE_CARGO,
+		[IOS_OVERLAY_EJECT] = XWA_INPUT_ACTION_EJECT,
+	};
+	if ((unsigned)button < sizeof actions / sizeof actions[0])
+		ios_pad_fire(-1, actions[button]);
 }
 
 static void ios_setup(void) {

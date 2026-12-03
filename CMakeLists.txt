@@ -494,6 +494,14 @@ target_link_libraries(xwa
 target_include_directories(xwa PRIVATE
 	${CMAKE_CURRENT_SOURCE_DIR}/src/xwa_app)
 
+if(IOS)
+    # On-screen buttons and the controller reference sheet (UIKit).
+    enable_language(OBJC)
+    target_sources(xwa PRIVATE src/xwa_app/ios_overlay.m)
+    set_source_files_properties(src/xwa_app/ios_overlay.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(xwa PRIVATE "-framework UIKit" "-framework Foundation")
+endif()
+
 set(XWA_AERON_SCENE3D_DEFAULTS
     "${CMAKE_CURRENT_SOURCE_DIR}/aeron/config/scene3d_defaults.yaml")
 
