@@ -433,6 +433,8 @@ static int select_game_data(AeronVfs* vfs, char* selected, size_t selected_capac
 }
 
 #if defined(__APPLE__) && TARGET_OS_IPHONE
+#include <SDL3/SDL_filesystem.h>
+
 /* iOS: the game data is always the "xwa" folder in the app's Documents
  * (Files > On My iPhone > OpenXWA > xwa). There is no folder picker. */
 static int resolve_ios_game_data(AeronVfs* vfs, char* selected, size_t selected_capacity, int* cancelled,
