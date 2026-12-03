@@ -16,8 +16,8 @@
 #      the executable, Frameworks/, shaders/ and resources/ (SDL's base path is
 #      the bundle on iOS) and Info.plist.
 # Left out for now: tools and the mod importer (XWA_BUILD_TOOLS=OFF; import
-# mods with a desktop build and copy the mod over), cutscene video (FFmpeg,
-# AERON_ENABLE_VIDEO=OFF), VR.
+# mods with a desktop build and copy the mod over) and VR. Cutscene video uses
+# FFmpeg, built here static for the device (OpenXWA always enables it).
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +25,7 @@ repo_root="$(cd "${script_dir}/../.." && pwd)"
 dependency_dir="${repo_root}/aeron/packaging/dependencies"
 sdl_version="$(cat "${dependency_dir}/sdl/version")"
 zstd_version="$(cat "${dependency_dir}/zstd/version")"
+ffmpeg_version="$(cat "${dependency_dir}/ffmpeg/version")"
 shadercross_commit="$(cat "${dependency_dir}/shadercross/version")"
 ios_target="${XWA_IOS_DEPLOYMENT_TARGET:-17.0}"
 bundle_identifier="${XWA_IOS_BUNDLE_IDENTIFIER:-org.openxwa.openxwa.ios}"
@@ -114,8 +115,38 @@ build_device_libraries() {
     cmake --install "${build_root}/zstd-device"
 }
 
+# FFmpeg (static, decoders only: no programs, network, devices or filters)
+build_device_ffmpeg() {
+    [[ -f "${device_prefix}/lib/pkgconfig/libswscale.pc" ]] && return 0
+    local src="${source_root}/ffmpeg-${ffmpeg_version}"
+    clone_tag https://github.com/FFmpeg/FFmpeg.git "n${ffmpeg_version}" "${src}"
+    local cc flags
+    cc="$(xcrun --sdk iphoneos -f clang)"
+    flags="-arch arm64 -miphoneos-version-min=${ios_target}"
+    rm -rf "${build_root}/ffmpeg-device"
+    mkdir -p "${build_root}/ffmpeg-device"
+    (
+        cd "${build_root}/ffmpeg-device"
+        "${src}/configure" --prefix="${device_prefix}" \
+            --enable-cross-compile --target-os=darwin --arch=aarch64 \
+            --cc="${cc}" --sysroot="${ios_sdk}" \
+            --extra-cflags="${flags}" --extra-ldflags="${flags}" \
+            --enable-static --disable-shared --enable-pic \
+            --disable-programs --disable-doc --disable-debug --disable-network \
+            --disable-avdevice --disable-avfilter \
+            --disable-videotoolbox --disable-audiotoolbox --disable-securetransport \
+            --disable-iconv --disable-zlib --disable-bzlib --disable-lzma \
+            --disable-sdl2 --disable-xlib --disable-libxcb || { tail -40 ffbuild/config.log; exit 1; }
+        make -j"${jobs}"
+        make install
+    )
+}
+
 # --- 3. OpenXWA --------------------------------------------------------------
 build_openxwa() {
+    # pkg-config finds only the device FFmpeg
+    export PKG_CONFIG_LIBDIR="${device_prefix}/lib/pkgconfig"
+    export PKG_CONFIG_PATH=""
     cmake -S "${repo_root}" -B "${build_root}/xwa" "${device_cmake[@]}" \
         "-DCMAKE_PREFIX_PATH=${device_prefix}" \
         "-DCMAKE_FIND_ROOT_PATH=${device_prefix}" \
@@ -123,7 +154,7 @@ build_openxwa() {
         "-Dzstd_DIR=${device_prefix}/lib/cmake/zstd" \
         "-DAERON_SHADERCROSS_EXECUTABLE=${build_root}/shadercross/shadercross" \
         "-DAERON_FSR3_SHADERGEN_EXECUTABLE=${host_prefix}/bin/aeron_fsr3_shadergen" \
-        -DAERON_SHADER_FORMATS=MSL -DAERON_XR=OFF -DAERON_ENABLE_VIDEO=OFF \
+        -DAERON_SHADER_FORMATS=MSL -DAERON_XR=OFF \
         -DXWA_BUILD_TOOLS=OFF -DXWA_ENABLE_DEBUG_UI=OFF \
         "-DXWA_VERSION=${application_version}"
     cmake --build "${build_root}/xwa" --target xwa --parallel "${jobs}"
@@ -169,5 +200,6 @@ package_app() {
 mkdir -p "${source_root}" "${build_root}"
 build_host_tools
 build_device_libraries
+build_device_ffmpeg
 build_openxwa
 package_app
