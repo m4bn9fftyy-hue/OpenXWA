@@ -91,6 +91,9 @@ build_host_tools() {
     cmake --build "${build_root}/zstd-host" --parallel "${jobs}"
     cmake --install "${build_root}/zstd-host"
 
+    if [[ -x "${host_prefix}/bin/aeron_fsr3_shadergen" ]]; then
+        return
+    fi
     cmake -S "${repo_root}/aeron" -B "${build_root}/aeron-host-tools" "${host_cmake[@]}" \
         "-DCMAKE_PREFIX_PATH=${host_prefix}" "-DCMAKE_INSTALL_PREFIX=${host_prefix}" \
         "-DAERON_SHADERCROSS_EXECUTABLE=${build_root}/shadercross/shadercross" \

@@ -26,18 +26,37 @@ jobs:
           submodules: recursive
       - name: Tools
         run: brew install cmake ninja || true
+      # The host tools and libraries take ~30 min to build: cache them even
+      # when the build fails later, so the next run starts from there
       - name: Restore build cache
-        uses: actions/cache@v4
+        id: deps-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             build/cache/ios/sources
             build/cache/ios/host
+            build/cache/ios/device
             build/cache/ios/build/shadercross
-          key: ios-deps-${{ hashFiles('aeron/packaging/dependencies/**', 'packaging/ios/build-ios.sh') }}
+            build/cache/ios/build/sdl-host
+            build/cache/ios/build/sdl-device
+          key: ios-deps-${{ runner.arch }}-${{ hashFiles('aeron/packaging/dependencies/**') }}-${{ github.run_id }}
+          restore-keys: ios-deps-${{ runner.arch }}-${{ hashFiles('aeron/packaging/dependencies/**') }}-
       - name: Build
         env:
           XWA_IOS_BUILD_NUMBER: ${{ github.run_number }}
         run: ./packaging/ios/build-ios.sh
+      - name: Save build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/cache/ios/sources
+            build/cache/ios/host
+            build/cache/ios/device
+            build/cache/ios/build/shadercross
+            build/cache/ios/build/sdl-host
+            build/cache/ios/build/sdl-device
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: OpenXWA-iOS-unsigned-ipa
