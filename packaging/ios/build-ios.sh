@@ -162,7 +162,8 @@ build_openxwa() {
         -DAERON_SHADER_FORMATS=MSL -DAERON_XR=OFF \
         -DXWA_BUILD_TOOLS=OFF -DXWA_ENABLE_DEBUG_UI=OFF \
         "-DXWA_VERSION=${application_version}"
-    cmake --build "${build_root}/xwa" --target xwa --parallel "${jobs}"
+    # -k 0: report every compile error in one run
+    cmake --build "${build_root}/xwa" --target xwa --parallel "${jobs}" -- -k 0
 }
 
 package_app() {
