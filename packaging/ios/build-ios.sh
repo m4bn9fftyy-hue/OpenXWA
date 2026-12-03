@@ -192,14 +192,21 @@ package_app() {
         -e "s/@BUILD@/${build_number}/" -e "s/@MIN_OS@/${ios_target}/" \
         "${script_dir}/Info.plist.in" > "${app}/Info.plist"
     plutil -lint "${app}/Info.plist"
-    # codesign takes any executable file in the bundle for code it must sign
-    # (the icon is executable in the repo): only the program stays executable
+    # Only the program and its dylibs stay executable, so codesign doesn't
+    # take bundle data for code
     find "${app}" -type f ! -path "${app}/OpenXWA" ! -name "*.dylib" -exec chmod a-x {} +
     xattr -cr "${app}"
     for lib in "${app}"/Frameworks/*.dylib; do
         codesign --force --sign - --timestamp=none "${lib}"
     done
-    codesign --force --sign - --timestamp=none "${app}"
+    if ! codesign --force --sign - --timestamp=none "${app}"; then
+        # Show what codesign objected to, then try once without the icon
+        ls -la@ "${app}" | head -20
+        file "${app}/AppIcon.png" "${app}/OpenXWA"
+        mv "${app}/AppIcon.png" "${stage}/AppIcon.png.unused"
+        /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "${app}/Info.plist" || true
+        codesign --force --sign - --timestamp=none -vvvv "${app}"
+    fi
     mkdir -p "${artifact_dir}"
     rm -f "${artifact_dir}/OpenXWA-iOS-unsigned.ipa"
     (cd "${stage}" && zip -qry "${artifact_dir}/OpenXWA-iOS-unsigned.ipa" Payload)
