@@ -147,7 +147,9 @@ build_openxwa() {
     # pkg-config finds only the device FFmpeg
     export PKG_CONFIG_LIBDIR="${device_prefix}/lib/pkgconfig"
     export PKG_CONFIG_PATH=""
-    cmake -S "${repo_root}" -B "${build_root}/xwa" "${device_cmake[@]}" \
+    # CMake leaves CMAKE_SYSTEM_PROCESSOR empty for iOS; Aeron's imgbake
+    # (configured even without the tools) needs it
+    cmake -S "${repo_root}" -B "${build_root}/xwa" "${device_cmake[@]}" -DCMAKE_SYSTEM_PROCESSOR=arm64 \
         "-DCMAKE_PREFIX_PATH=${device_prefix}" \
         "-DCMAKE_FIND_ROOT_PATH=${device_prefix}" \
         "-DSDL3_DIR=${device_prefix}/lib/cmake/SDL3" \
