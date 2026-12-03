@@ -92,15 +92,17 @@ build_host_tools() {
     cmake --build "${build_root}/zstd-host" --parallel "${jobs}"
     cmake --install "${build_root}/zstd-host"
 
-    if [[ -x "${host_prefix}/bin/aeron_fsr3_shadergen" ]]; then
-        return
+    if [[ ! -x "${host_prefix}/bin/aeron_fsr3_shadergen" ]]; then
+        cmake -S "${repo_root}/aeron" -B "${build_root}/aeron-host-tools" "${host_cmake[@]}" \
+            "-DCMAKE_PREFIX_PATH=${host_prefix}" "-DCMAKE_INSTALL_PREFIX=${host_prefix}" \
+            "-DAERON_SHADERCROSS_EXECUTABLE=${build_root}/shadercross/shadercross" \
+            -DAERON_HOST_TOOLS_ONLY=ON -DAERON_XR=OFF -DAERON_ENABLE_VIDEO=OFF
+        cmake --build "${build_root}/aeron-host-tools" --parallel "${jobs}"
+        cmake --install "${build_root}/aeron-host-tools"
     fi
-    cmake -S "${repo_root}/aeron" -B "${build_root}/aeron-host-tools" "${host_cmake[@]}" \
-        "-DCMAKE_PREFIX_PATH=${host_prefix}" "-DCMAKE_INSTALL_PREFIX=${host_prefix}" \
-        "-DAERON_SHADERCROSS_EXECUTABLE=${build_root}/shadercross/shadercross" \
-        -DAERON_HOST_TOOLS_ONLY=ON -DAERON_XR=OFF -DAERON_ENABLE_VIDEO=OFF
-    cmake --build "${build_root}/aeron-host-tools" --parallel "${jobs}"
-    cmake --install "${build_root}/aeron-host-tools"
+    # The installed tool loads the host SDL3 through @rpath, which install
+    # leaves empty
+    install_name_tool -add_rpath "${host_prefix}/lib" "${host_prefix}/bin/aeron_fsr3_shadergen" 2>/dev/null || true
 }
 
 # --- 2. device libraries -----------------------------------------------------
