@@ -48,6 +48,9 @@ device_cmake=(
     "-DCMAKE_OSX_DEPLOYMENT_TARGET=${ios_target}"
     "-DCMAKE_OSX_SYSROOT=${ios_sdk}"
     -DCMAKE_MACOSX_BUNDLE=OFF
+    # CMake's own checks build arm64 too (on an Intel host they would
+    # otherwise build x86_64 against the iOS SDK and fail)
+    "-DCMAKE_TRY_COMPILE_PLATFORM_VARIABLES=CMAKE_OSX_ARCHITECTURES;CMAKE_OSX_DEPLOYMENT_TARGET;CMAKE_OSX_SYSROOT"
 )
 host_cmake=(
     -G Ninja
@@ -112,6 +115,9 @@ build_device_libraries() {
 build_openxwa() {
     cmake -S "${repo_root}" -B "${build_root}/xwa" "${device_cmake[@]}" \
         "-DCMAKE_PREFIX_PATH=${device_prefix}" \
+        "-DCMAKE_FIND_ROOT_PATH=${device_prefix}" \
+        "-DSDL3_DIR=${device_prefix}/lib/cmake/SDL3" \
+        "-Dzstd_DIR=${device_prefix}/lib/cmake/zstd" \
         "-DAERON_SHADERCROSS_EXECUTABLE=${build_root}/shadercross/shadercross" \
         "-DAERON_FSR3_SHADERGEN_EXECUTABLE=${host_prefix}/bin/aeron_fsr3_shadergen" \
         -DAERON_SHADER_FORMATS=MSL -DAERON_XR=OFF -DAERON_ENABLE_VIDEO=OFF \
