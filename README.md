@@ -10,8 +10,8 @@ This fork adds an **iPhone build** of [OpenXWA](https://github.com/elyosh/OpenXW
 
 - The game runs natively on the iPhone (Metal through SDL3's GPU API), including the original missions and cutscenes.
 - **XWA Upgrade 2025** works when imported with OpenXWA's Mod Importer on Windows and copied over (see below).
-- **Controller first.** A full gamepad layout is built in (below). It's new and still being tested. There are no touch flight controls; touch works as the pointer in the menus.
-- It's early: expect bugs.
+- **Controller first.** A full gamepad layout is built in (below). There are no touch flight controls; touch works as the pointer in the menus.
+- **Testing has begun:** the menus, the controller layout and a few rounds in the flight simulator work on an iPhone with a DualShock 4-style pad. No full campaign playthrough has been attempted yet, so expect bugs.
 
 ## Install
 
