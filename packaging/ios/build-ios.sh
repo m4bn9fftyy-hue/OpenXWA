@@ -187,7 +187,10 @@ package_app() {
         [[ -f "${app}/Frameworks/${lib}" ]] || cp -L "${device_prefix}/lib/${lib}" "${app}/Frameworks/${lib}"
     done
     install_name_tool -add_rpath @executable_path/Frameworks "${app}/OpenXWA" 2>/dev/null || true
-    cp "${repo_root}/packaging/icons/openxwa-icon.png" "${app}/AppIcon.png"
+    # iPhone home-screen icons (CFBundleIcons in Info.plist)
+    sips -z 120 120 "${repo_root}/packaging/icons/openxwa-icon.png" --out "${app}/AppIcon60x60@2x.png" >/dev/null
+    sips -z 180 180 "${repo_root}/packaging/icons/openxwa-icon.png" --out "${app}/AppIcon60x60@3x.png" >/dev/null
+    sips -z 152 152 "${repo_root}/packaging/icons/openxwa-icon.png" --out "${app}/AppIcon76x76@2x~ipad.png" >/dev/null
     sed -e "s/@BUNDLE_ID@/${bundle_identifier}/" -e "s/@VERSION@/${application_version}/" \
         -e "s/@BUILD@/${build_number}/" -e "s/@MIN_OS@/${ios_target}/" \
         "${script_dir}/Info.plist.in" > "${app}/Info.plist"
@@ -202,9 +205,9 @@ package_app() {
     if ! codesign --force --sign - --timestamp=none "${app}"; then
         # Show what codesign objected to, then try once without the icon
         ls -la@ "${app}" | head -20
-        file "${app}/AppIcon.png" "${app}/OpenXWA"
-        mv "${app}/AppIcon.png" "${stage}/AppIcon.png.unused"
-        /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "${app}/Info.plist" || true
+        file "${app}/OpenXWA"
+        rm -f "${app}"/AppIcon*.png
+        /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons" -c "Delete :CFBundleIcons~ipad" "${app}/Info.plist" || true
         codesign --force --sign - --timestamp=none -vvvv "${app}"
     fi
     mkdir -p "${artifact_dir}"
