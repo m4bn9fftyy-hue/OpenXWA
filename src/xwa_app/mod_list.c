@@ -1,3 +1,6 @@
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #include "mod_list.h"
 
 #include "mod_format.h"
@@ -219,6 +222,13 @@ int XwaModList_Folder(const char* configured, char* out, size_t capacity) {
 
 	if (configured && configured[0]) {
 		length = snprintf(out, capacity, "%s", configured);
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+	} else if (getenv("HOME")) {
+		/* iOS: Documents/mods, so mods imported on a PC can be copied in
+		 * with the Files app (Files > OpenXWA > mods) */
+		(void)local;
+		length = snprintf(out, capacity, "%s/Documents/mods", getenv("HOME"));
+#endif
 	} else if (Aeron_LocalDataPath(local, sizeof local)) {
 		length = snprintf(out, capacity, "%smods", local);
 	} else {
