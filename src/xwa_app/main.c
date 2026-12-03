@@ -434,6 +434,41 @@ static int select_game_data(AeronVfs* vfs, char* selected, size_t selected_capac
 
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_log.h>
+
+/* iOS: a copy of the log in Documents/openxwa-log.txt (rewritten each
+ * launch), so it can be read or shared from the Files app. Aeron's own log
+ * lives under Library, out of reach. */
+static FILE* ios_log_file;
+static SDL_LogOutputFunction ios_log_forward;
+static void* ios_log_forward_userdata;
+
+static void SDLCALL ios_log_output(void* userdata, int category, SDL_LogPriority priority, const char* message) {
+	(void)userdata;
+	if (ios_log_file && message) {
+		fprintf(ios_log_file, "%s\n", message);
+		fflush(ios_log_file);
+	}
+	if (ios_log_forward) {
+		ios_log_forward(ios_log_forward_userdata, category, priority, message);
+	}
+}
+
+static void ios_setup(void) {
+	const char* home = getenv("HOME");
+	char path[1024];
+
+	/* Aeron keeps text input on for typed names; don't let that hold the
+	 * on-screen keyboard up over the game. Controllers and a hardware
+	 * keyboard still type. */
+	SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+	if (home && snprintf(path, sizeof path, "%s/Documents/openxwa-log.txt", home) < (int)sizeof path) {
+		ios_log_file = fopen(path, "w");
+	}
+	SDL_GetLogOutputFunction(&ios_log_forward, &ios_log_forward_userdata);
+	SDL_SetLogOutputFunction(ios_log_output, NULL);
+}
 
 /* iOS: the game data is always the "xwa" folder in the app's Documents
  * (Files > On My iPhone > OpenXWA > xwa). There is no folder picker. */
@@ -544,6 +579,9 @@ static void load_startup_options(AeronVfs* vfs, void* userdata, AeronStartupOpti
 }
 
 int main(int argc, char** argv) {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+	ios_setup();
+#endif
 	AeronConfig config;
 	XwaHostConfig host_config;
 	XwaLaunchOptions launch;
