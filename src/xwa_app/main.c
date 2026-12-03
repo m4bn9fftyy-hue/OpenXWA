@@ -444,6 +444,11 @@ static int select_game_data(AeronVfs* vfs, char* selected, size_t selected_capac
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_timer.h>
 #include "xwa/flight/flight_display.h"
+#include "xwa_runtime/input/actions.h"
+#include "aeron/log.h"
+#include <SDL3/SDL_properties.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 
 /* iOS: a copy of the log in Documents/openxwa-log.txt (rewritten each
  * launch), so it can be read or shared from the Files app. Aeron's own log
@@ -482,13 +487,67 @@ static bool SDLCALL ios_keyboard_toggle(void* userdata, SDL_Event* event) {
 	return true;
 }
 
-/* iOS: the menus are mouse-only, and an iPhone has no Esc key, so a
- * controller stands in. Anywhere: Options/Menu (Start) = Esc. In the menus
- * (not flying, or a menu open over the flight, or the OpenXWA Options
- * window): left stick moves the pointer, Cross/A clicks, Circle/B = Esc,
- * Square/X right-clicks. Sent as ordinary SDL mouse and key events. */
+/* iOS controller support (a G8+, DualShock, Xbox or MFi pad).
+ *
+ * Anywhere: Start/Options = Esc (the game menu; with the left trigger held in
+ * flight: Pause).
+ *
+ * Menus (not flying, a menu over the flight, or the OpenXWA Options window):
+ * left stick moves the pointer, Cross/A clicks, Square/X right-clicks,
+ * Circle/B = Esc.
+ *
+ * Flight: the base layer is the shipped gamepad profile
+ * (resources/remaster/config.yaml, gamepad_defaults). Here: the right stick's
+ * up and down step the throttle (repeating while held), and holding the left
+ * trigger gives every button a second action (ios_shift_layer), the base
+ * bindings of those buttons held back meanwhile
+ * (XwaControllerMapping_SetGamepadMask). */
 static float ios_pad_x = -1.0f, ios_pad_y = -1.0f;
 static uint64_t ios_pad_last_ns;
+
+static const struct {
+	SDL_GamepadButton button;
+	XwaInputAction action;
+} ios_shift_layer[] = {
+	{ SDL_GAMEPAD_BUTTON_SOUTH, XWA_INPUT_ACTION_TARGET_OBJECTIVE },
+	{ SDL_GAMEPAD_BUTTON_WEST, XWA_INPUT_ACTION_CYCLE_FIRING_MODE },
+	{ SDL_GAMEPAD_BUTTON_NORTH, XWA_INPUT_ACTION_LASER_CONVERGENCE_OR_ZOOM_MAP_TARGET },
+	{ SDL_GAMEPAD_BUTTON_EAST, XWA_INPUT_ACTION_COMM_ATTACK_TARGET },
+	{ SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, XWA_INPUT_ACTION_TARGET_NEWEST },
+	{ SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, XWA_INPUT_ACTION_TARGET_INCOMING_WARHEAD },
+	{ SDL_GAMEPAD_BUTTON_DPAD_UP, XWA_INPUT_ACTION_CYCLE_LASER_RECHARGE_RATE },
+	{ SDL_GAMEPAD_BUTTON_DPAD_DOWN, XWA_INPUT_ACTION_CYCLE_SHIELD_RECHARGE_RATE },
+	{ SDL_GAMEPAD_BUTTON_DPAD_LEFT, XWA_INPUT_ACTION_XFER_SHIELDS_TO_LASERS },
+	{ SDL_GAMEPAD_BUTTON_DPAD_RIGHT, XWA_INPUT_ACTION_XFER_LASERS_TO_SHIELDS },
+	{ SDL_GAMEPAD_BUTTON_LEFT_STICK, XWA_INPUT_ACTION_CYCLE_BEAM_RECHARGE_RATE },
+	{ SDL_GAMEPAD_BUTTON_RIGHT_STICK, XWA_INPUT_ACTION_TOGGLE_COCKPIT },
+	{ SDL_GAMEPAD_BUTTON_TOUCHPAD, XWA_INPUT_ACTION_TARGET_COMPONENT_NEXT },
+	{ SDL_GAMEPAD_BUTTON_BACK, XWA_INPUT_ACTION_COMM_REINFORCEMENTS },
+	{ SDL_GAMEPAD_BUTTON_START, XWA_INPUT_ACTION_PAUSE },
+};
+enum { IOS_SHIFT_COUNT = sizeof ios_shift_layer / sizeof ios_shift_layer[0] };
+/* A second-layer press waiting for its button's release. */
+static struct {
+	int down;
+	uint32_t press;
+} ios_shift_held[IOS_SHIFT_COUNT];
+static int ios_esc_down;
+
+static SDL_Window* ios_pad_window(void) {
+	int count = 0;
+	SDL_Window** windows = SDL_GetWindows(&count);
+	SDL_Window* window = (windows && count > 0) ? windows[0] : NULL;
+	SDL_free(windows);
+	return window;
+}
+
+static SDL_Gamepad* ios_pad_gamepad(void) {
+	int count = 0;
+	SDL_JoystickID* pads = SDL_GetGamepads(&count);
+	SDL_Gamepad* pad = (pads && count > 0) ? SDL_GetGamepadFromID(pads[0]) : NULL;
+	SDL_free(pads);
+	return pad;
+}
 
 static int ios_pad_menu_mode(void) {
 	if (XwaOptionsWindow_CapturesController())
@@ -496,11 +555,8 @@ static int ios_pad_menu_mode(void) {
 	return !XwaPort_InFlight() || FlightDisplay_IsFrontendModalActive() || XwaOptionsWindow_Open();
 }
 
-static SDL_Window* ios_pad_window(void) {
-	SDL_Window* window = SDL_GetMouseFocus();
-	if (!window)
-		window = SDL_GetKeyboardFocus();
-	return window;
+static int ios_pad_shift_held(SDL_Gamepad* pad) {
+	return pad && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16384;
 }
 
 static void ios_pad_key(SDL_Window* window, int down) {
@@ -526,9 +582,11 @@ static void ios_pad_place(SDL_Window* window) {
 	}
 }
 
+/* SDL's own pointer is moved (Aeron reads it every frame), then the click. */
 static void ios_pad_click(SDL_Window* window, Uint8 button, int down) {
 	SDL_Event e;
 	ios_pad_place(window);
+	SDL_WarpMouseInWindow(window, ios_pad_x, ios_pad_y);
 	SDL_zero(e);
 	e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
 	e.button.timestamp = SDL_GetTicksNS();
@@ -546,24 +604,49 @@ static bool SDLCALL ios_pad_buttons(void* userdata, SDL_Event* event) {
 	if (event->type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event->type != SDL_EVENT_GAMEPAD_BUTTON_UP)
 		return true;
 	const int down = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+	const int button = event->gbutton.button;
 	SDL_Window* window = ios_pad_window();
 	if (!window)
 		return true;
-	switch (event->gbutton.button) {
+	const int menus = ios_pad_menu_mode();
+	SDL_Gamepad* pad = SDL_GetGamepadFromID(event->gbutton.which);
+
+	/* The second layer: pressed while the left trigger is held, in flight;
+	 * released whenever the button comes up. */
+	for (int i = 0; i < IOS_SHIFT_COUNT; ++i) {
+		if (ios_shift_layer[i].button != button)
+			continue;
+		if (down && !menus && ios_pad_shift_held(pad) && !ios_shift_held[i].down) {
+			ios_shift_held[i].down = 1;
+			ios_shift_held[i].press = XwaControllerMapping_PressAction(ios_shift_layer[i].action);
+			return true;
+		}
+		if (!down && ios_shift_held[i].down) {
+			ios_shift_held[i].down = 0;
+			XwaControllerMapping_ReleaseAction(ios_shift_layer[i].action, ios_shift_held[i].press);
+			return true;
+		}
+	}
+	switch (button) {
 		case SDL_GAMEPAD_BUTTON_START:
-			ios_pad_key(window, down);
+			if (down != ios_esc_down) {
+				ios_esc_down = down;
+				ios_pad_key(window, down);
+			}
 			break;
 		case SDL_GAMEPAD_BUTTON_SOUTH:
-			if (ios_pad_menu_mode())
+			if (menus)
 				ios_pad_click(window, SDL_BUTTON_LEFT, down);
 			break;
 		case SDL_GAMEPAD_BUTTON_WEST:
-			if (ios_pad_menu_mode())
+			if (menus)
 				ios_pad_click(window, SDL_BUTTON_RIGHT, down);
 			break;
 		case SDL_GAMEPAD_BUTTON_EAST:
-			if (ios_pad_menu_mode())
+			if (menus && down != ios_esc_down) {
+				ios_esc_down = down;
 				ios_pad_key(window, down);
+			}
 			break;
 		default:
 			break;
@@ -571,20 +654,103 @@ static bool SDLCALL ios_pad_buttons(void* userdata, SDL_Event* event) {
 	return true;
 }
 
-/* Each frame: the left stick moves the pointer (half the screen width a
- * second at full tilt, squared for fine aim near the centre). */
+/* A touch moves the pointer too: the stick starts from there. */
+static bool SDLCALL ios_pad_follow_mouse(void* userdata, SDL_Event* event) {
+	(void)userdata;
+	if (event->type == SDL_EVENT_MOUSE_MOTION) {
+		ios_pad_x = event->motion.x;
+		ios_pad_y = event->motion.y;
+	}
+	return true;
+}
+
+/* The on-screen keyboard can take the key window from the game and leave it
+ * there after it hides. SDL then has no keyboard focus: the game counts as
+ * unfocused (no controller in flight) and SDL drops controller input. Give
+ * the game's window back the key-window role once the keyboard is down. */
+static void ios_pad_keep_focus(SDL_Window* window, uint64_t now) {
+	static uint64_t last_try_ns;
+	static int reported = -1;
+	const int focused = SDL_GetKeyboardFocus() == window;
+	if (focused != reported) {
+		reported = focused;
+		Aeron_LogInfo("ios.pad", "game window %s the keyboard focus", focused ? "has" : "lost");
+	}
+	if (focused || SDL_TextInputActive(window) || now - last_try_ns < 1000000000ull)
+		return;
+	last_try_ns = now;
+	void* uiwindow =
+		SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
+	if (uiwindow)
+		((void (*)(void*, SEL))objc_msgSend)(uiwindow, sel_registerName("makeKeyWindow"));
+}
+
+static void ios_pad_throttle(SDL_Gamepad* pad, int shift, uint64_t now) {
+	static int held;			/* -1 up, 1 down, 0 centred */
+	static uint64_t next_ns;
+	const int ry = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+	const int dir = ry < -19660 ? -1 : ry > 19660 ? 1 : 0;
+	if (!dir) {
+		held = 0;
+		return;
+	}
+	XwaInputAction action;
+	if (shift) {
+		if (held == dir)
+			return; /* full / zero: once per push */
+		action = dir < 0 ? XWA_INPUT_ACTION_THROTTLE_FULL : XWA_INPUT_ACTION_THROTTLE_ZERO;
+	} else {
+		if (held == dir && now < next_ns)
+			return;
+		next_ns = now + (held == dir ? 110000000ull : 350000000ull);
+		action = dir < 0 ? XWA_INPUT_ACTION_THROTTLE_UP : XWA_INPUT_ACTION_THROTTLE_DOWN;
+	}
+	held = dir;
+	XwaControllerMapping_ReleaseAction(action, XwaControllerMapping_PressAction(action));
+}
+
+/* Each frame, before Aeron reads the input. */
 static void ios_pad_update(void) {
 	const uint64_t now = SDL_GetTicksNS();
 	const float dt = ios_pad_last_ns ? (float)(now - ios_pad_last_ns) / 1e9f : 0.0f;
 	ios_pad_last_ns = now;
-	if (dt <= 0.0f || dt > 0.25f || !ios_pad_menu_mode())
-		return;
 	SDL_Window* window = ios_pad_window();
-	int count = 0;
-	SDL_JoystickID* pads = SDL_GetGamepads(&count);
-	SDL_Gamepad* pad = (pads && count > 0) ? SDL_GetGamepadFromID(pads[0]) : NULL;
-	SDL_free(pads);
-	if (!window || !pad)
+	if (!window)
+		return;
+	ios_pad_keep_focus(window, now);
+	SDL_Gamepad* pad = ios_pad_gamepad();
+	const int menus = ios_pad_menu_mode();
+	const int shift = pad && !menus && ios_pad_shift_held(pad);
+
+	/* The base bindings of the second layer's buttons rest while it is held. */
+	uint32_t mask = 0;
+	if (shift)
+		for (int i = 0; i < IOS_SHIFT_COUNT; ++i)
+			mask |= 1u << ios_shift_layer[i].button;
+	XwaControllerMapping_SetGamepadMask(mask);
+
+	static uint64_t last_report_ns;
+	if (pad && now - last_report_ns > 5000000000ull) {
+		const AeronInputSnapshot* in = Aeron_InputSnapshot();
+		last_report_ns = now;
+		Aeron_LogInfo("ios.pad", "%s, focus %d/%d, mapping %d, sticks %d %d %d %d, triggers %d %d",
+					  menus ? "menus" : "flight", SDL_GetKeyboardFocus() == window, in ? in->has_focus : -1,
+					  XwaControllerMapping_Present(), SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX),
+					  SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY), SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX),
+					  SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY),
+					  SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
+					  SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+	}
+	if (!pad)
+		return;
+	if (!menus) {
+		ios_pad_throttle(pad, shift, now);
+		return;
+	}
+
+	/* Menus: the left stick moves the pointer, half the screen width a second
+	 * at full tilt, squared for fine aim near the centre. */
+	if (dt <= 0.0f || dt > 0.25f)
 		return;
 	float ax = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
 	float ay = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;
@@ -599,36 +765,18 @@ static void ios_pad_update(void) {
 	SDL_GetWindowSize(window, &w, &h);
 	ios_pad_place(window);
 	const float speed = w * 0.5f;
-	const float nx = SDL_clamp(ios_pad_x + ax * speed * dt, 0.0f, (float)(w - 1));
-	const float ny = SDL_clamp(ios_pad_y + ay * speed * dt, 0.0f, (float)(h - 1));
-	SDL_Event e;
-	SDL_zero(e);
-	e.type = SDL_EVENT_MOUSE_MOTION;
-	e.motion.timestamp = now;
-	e.motion.windowID = SDL_GetWindowID(window);
-	e.motion.state = SDL_GetMouseState(NULL, NULL);
-	e.motion.x = nx;
-	e.motion.y = ny;
-	e.motion.xrel = nx - ios_pad_x;
-	e.motion.yrel = ny - ios_pad_y;
-	ios_pad_x = nx;
-	ios_pad_y = ny;
-	SDL_PushEvent(&e);
-}
-
-/* A touch moves the pointer too: start the stick from there. */
-static bool SDLCALL ios_pad_follow_mouse(void* userdata, SDL_Event* event) {
-	(void)userdata;
-	if (event->type == SDL_EVENT_MOUSE_MOTION && event->motion.which != 0) {
-		ios_pad_x = event->motion.x;
-		ios_pad_y = event->motion.y;
-	}
-	return true;
+	ios_pad_x = SDL_clamp(ios_pad_x + ax * speed * dt, 0.0f, (float)(w - 1));
+	ios_pad_y = SDL_clamp(ios_pad_y + ay * speed * dt, 0.0f, (float)(h - 1));
+	SDL_WarpMouseInWindow(window, ios_pad_x, ios_pad_y);
 }
 
 static void ios_setup(void) {
 	const char* home = getenv("HOME");
 	char path[1024];
+
+	/* Read the controller even while the on-screen keyboard holds the key
+	 * window (ios_pad_keep_focus gives it back afterwards). */
+	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 
 	/* Text input stays off on iOS (packaging/ios/aeron-ios.patch), so the
 	 * on-screen keyboard isn't held up over the game; a three-finger tap

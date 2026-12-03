@@ -47,6 +47,9 @@ static struct {
 	bool host_masked[AERON_CONTROLLER_MAX][XWA_CONTROLLER_BINDING_CAP];
 	/* XwaControllerMapping_SetSourceMask, for each VR hand. */
 	uint32_t mask_buttons[2], mask_axes[2];
+	/* XwaControllerMapping_SetGamepadMask: gamepad buttons the host holds
+	 * back, such as those of a second layer while its shift is held. */
+	uint32_t mask_gamepad_buttons;
 	uint64_t host_frame;
 	uint32_t throttle_instance, generation;
 	uint32_t rumble_instance;
@@ -250,6 +253,8 @@ void XwaControllerMapping_SetSourceMask(int hand, uint32_t buttons, uint32_t axe
 	g_controller.mask_axes[hand] = axes;
 }
 
+void XwaControllerMapping_SetGamepadMask(uint32_t buttons) { g_controller.mask_gamepad_buttons = buttons; }
+
 /* Reads a binding's source through the source mask. `masked` remembers that
  * the mask turned the source off: it then stays off until it is released. */
 static bool SourceDown(const AeronControllerSnapshot* device, const AeronControllerDigitalSource* source,
@@ -262,6 +267,9 @@ static bool SourceDown(const AeronControllerSnapshot* device, const AeronControl
 								  : g_controller.mask_axes[hand];
 		if (bits & (1u << source->index))
 			*masked = true;
+	} else if (device->kind == AERON_CONTROLLER_KIND_GAMEPAD && source->kind == AERON_CONTROLLER_DIGITAL_BUTTON &&
+			   source->index < 32 && (g_controller.mask_gamepad_buttons & (1u << source->index))) {
+		*masked = true;
 	}
 	if (!down)
 		*masked = false;

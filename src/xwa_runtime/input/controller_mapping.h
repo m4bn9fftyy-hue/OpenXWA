@@ -67,6 +67,9 @@ int XwaControllerMapping_ConsumePresenceChange(void);
  * clicks with the trigger. An input that is still pressed when its bit is
  * cleared stays off until it is released. */
 void XwaControllerMapping_SetSourceMask(int hand, uint32_t buttons, uint32_t axes);
+/* Gamepad buttons (bit = AeronGamepadButton) whose bindings are held back.
+ * A held-back button stays off until it is released. */
+void XwaControllerMapping_SetGamepadMask(uint32_t buttons);
 
 /* Rumble goes to one device that can rumble: the VR hand that last held the
  * virtual stick, else a connected device of the first model that binds pitch, else of the first that binds

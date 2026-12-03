@@ -54,24 +54,30 @@ input:
   # vr_right_defaults. Joysticks start with nothing bound.
   controllers: []
   gamepad_defaults:
+    # The iOS build adds a second layer while the left trigger is held, the
+    # throttle on the right stick's up and down, and the Start button as Esc
+    # (src/xwa_app/main.c, ios_pad_*). The left trigger is left unbound here.
     axes:
       yaw: {source: leftx, invert: false, deadzone: 0.08}
       pitch: {source: lefty, invert: false, deadzone: 0.08}
       roll: {source: rightx, invert: false, deadzone: 0.08}
       throttle: {source: none, invert: false}
     buttons:
-      fire_weapon: [south, {axis: righttrigger, direction: positive, threshold: 0.5}]
-      target_roll_modifier: [east, {axis: lefttrigger, direction: positive, threshold: 0.5}]
-      target_nearest_fighter: [west]
-      toggle_padlock: [north]
-      target_my_attackers: [leftshoulder]
-      target_incoming_warhead: [rightshoulder]
-      throttle_one_third: [back]
-      throttle_full: [start]
-      look_up: [dpadup]
-      look_right: [dpadright]
-      look_down: [dpaddown]
-      look_left: [dpadleft]
+      fire_weapon: [{axis: righttrigger, direction: positive, threshold: 0.5}]
+      target_nearest_fighter: [south]
+      target_in_sights: [west]
+      cycle_weapon: [north]
+      match_speed_or_type_message: [east]
+      target_next: [rightshoulder]
+      target_prev: [leftshoulder]
+      target_my_attackers: [dpadup]
+      target_attacker_of_target: [dpaddown]
+      cycle_shield_mode: [dpadleft]
+      toggle_beam: [dpadright]
+      fire_countermeasure_or_center_map_target: [leftstick]
+      toggle_padlock: [rightstick]
+      map_mode: [touchpad]
+      wingman_command_page: [back]
   # A VR controller's axes are trigger, squeeze (the grip), thumbstickx,
   # thumbsticky, trackpadx and trackpady. Its buttons are trigger, squeeze,
   # primary (A or X), secondary (B or Y), thumbstick_click, trackpad_click and

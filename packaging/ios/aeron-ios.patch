@@ -47,3 +47,29 @@ index 3bdde6e..30ac3f6 100644
  }
  
  extern "C" void Aeron_DebugUiPrepareRender(SDL_GPUCommandBuffer* command_buffer) {
+diff --git a/src/window.c b/src/window.c
+index 4b40c7b..7881ee4 100644
+--- a/src/window.c
++++ b/src/window.c
+@@ -1,4 +1,7 @@
+ #include "internal.h"
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ 
+ #include <limits.h>
+ #include <math.h>
+@@ -537,6 +540,13 @@ int Aeron_SetRelativeMouseMode(int enabled) {
+ 	}
+ 
+ 	if (!SDL_SetWindowRelativeMouseMode(g_aeron.window, enabled)) {
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++		/* iOS has no relative mouse mode: asked every frame in flight, so
++		 * said once. */
++		static int told;
++		if (told++)
++			return 0;
++#endif
+ 		Aeron_LogWarn("aeron", "SDL_SetWindowRelativeMouseMode failed: %s", SDL_GetError());
+ 		return 0;
+ 	}
