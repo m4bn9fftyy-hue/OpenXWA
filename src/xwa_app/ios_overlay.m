@@ -153,7 +153,7 @@ void IosOverlay_Attach(void* uiwindow) {
 	if (g_view || !uiwindow)
 		return;
 	UIWindow* window = (__bridge UIWindow*)uiwindow;
-	UIView* host = window.rootViewController.view ?: window;
+	UIView* host = window.rootViewController.view ? window.rootViewController.view : window;
 	g_target = [IosOverlayTarget new];
 	g_view = [[IosOverlayView alloc] initWithFrame:host.bounds];
 	g_view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

@@ -499,7 +499,7 @@ if(IOS)
     enable_language(OBJC)
     target_sources(xwa PRIVATE src/xwa_app/ios_overlay.m)
     set_source_files_properties(src/xwa_app/ios_overlay.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(xwa PRIVATE "-framework UIKit" "-framework Foundation")
+    target_link_libraries(xwa PRIVATE "-framework UIKit" "-framework CoreGraphics" "-framework QuartzCore" "-framework Foundation")
 endif()
 
 set(XWA_AERON_SCENE3D_DEFAULTS
