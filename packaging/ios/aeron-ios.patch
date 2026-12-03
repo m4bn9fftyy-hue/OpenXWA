@@ -1,0 +1,49 @@
+diff --git a/src/aeron.c b/src/aeron.c
+index 93dea47..07e5d08 100644
+--- a/src/aeron.c
++++ b/src/aeron.c
+@@ -1,4 +1,7 @@
+ #include "internal.h"
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ 
+ #include <string.h>
+ 
+@@ -129,7 +132,10 @@ int Aeron_Init(const AeronConfig* config) {
+ 
+ 	Aeron_ControllersInit();
+ 	SDL_PumpEvents();
++#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
++	/* On iOS, text input raises the on-screen keyboard: left off there. */
+ 	SDL_StartTextInput(g_aeron.window);
++#endif
+ 	Aeron_DebugUiInitInternal();
+ 	g_aeron.input.has_focus = 1;
+ 	g_aeron.last_frame_us   = Aeron_NowUs();
+diff --git a/src/debug_ui.cpp b/src/debug_ui.cpp
+index 3bdde6e..30ac3f6 100644
+--- a/src/debug_ui.cpp
++++ b/src/debug_ui.cpp
+@@ -10,6 +10,9 @@
+  * has inline stubs and the engine calls go through the macros in internal.h.
+  */
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include "aeron/debug.h"
+ #include "internal.h"
+ 
+@@ -449,9 +452,11 @@ extern "C" void Aeron_DebugUiBuildFrame(void) {
+ 
+ 	/* Aeron keeps SDL text input on for the game. ImGui's SDL backend turns
+ 	 * it off when its own text field closes, so it is turned on again. */
++#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
+ 	if (!SDL_TextInputActive(g_aeron.window)) {
+ 		SDL_StartTextInput(g_aeron.window);
+ 	}
++#endif
+ }
+ 
+ extern "C" void Aeron_DebugUiPrepareRender(SDL_GPUCommandBuffer* command_buffer) {

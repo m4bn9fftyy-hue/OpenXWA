@@ -146,6 +146,12 @@ build_device_ffmpeg() {
 
 # --- 3. OpenXWA --------------------------------------------------------------
 build_openxwa() {
+    # Aeron turns SDL text input on for good, which on iOS holds the
+    # on-screen keyboard up: aeron-ios.patch leaves it off there
+    if git -C "${repo_root}/aeron" apply --check "${script_dir}/aeron-ios.patch" 2>/dev/null; then
+        git -C "${repo_root}/aeron" apply "${script_dir}/aeron-ios.patch"
+    fi
+    git -C "${repo_root}/aeron" apply --reverse --check "${script_dir}/aeron-ios.patch"
     # pkg-config finds only the device FFmpeg
     export PKG_CONFIG_LIBDIR="${device_prefix}/lib/pkgconfig"
     export PKG_CONFIG_PATH=""

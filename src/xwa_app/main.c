@@ -436,6 +436,10 @@ static int select_game_data(AeronVfs* vfs, char* selected, size_t selected_capac
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_touch.h>
+#include <SDL3/SDL_video.h>
 
 /* iOS: a copy of the log in Documents/openxwa-log.txt (rewritten each
  * launch), so it can be read or shared from the Files app. Aeron's own log
@@ -455,14 +459,33 @@ static void SDLCALL ios_log_output(void* userdata, int category, SDL_LogPriority
 	}
 }
 
+/* Three fingers down at once: show the keyboard, or hide it. */
+static bool SDLCALL ios_keyboard_toggle(void* userdata, SDL_Event* event) {
+	(void)userdata;
+	if (event->type == SDL_EVENT_FINGER_DOWN) {
+		int count = 0;
+		SDL_Finger** fingers = SDL_GetTouchFingers(event->tfinger.touchID, &count);
+		SDL_free(fingers);
+		SDL_Window* window = SDL_GetWindowFromID(event->tfinger.windowID);
+		if (count == 3 && window) {
+			if (SDL_TextInputActive(window)) {
+				SDL_StopTextInput(window);
+			} else {
+				SDL_StartTextInput(window);
+			}
+		}
+	}
+	return true;
+}
+
 static void ios_setup(void) {
 	const char* home = getenv("HOME");
 	char path[1024];
 
-	/* Aeron keeps text input on for typed names; don't let that hold the
-	 * on-screen keyboard up over the game. Controllers and a hardware
-	 * keyboard still type. */
-	SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+	/* Text input stays off on iOS (packaging/ios/aeron-ios.patch), so the
+	 * on-screen keyboard isn't held up over the game; a three-finger tap
+	 * shows or hides it for typing, such as a pilot name (the watch is
+	 * added once Aeron has started SDL's events, in main). */
 	if (home && snprintf(path, sizeof path, "%s/Documents/openxwa-log.txt", home) < (int)sizeof path) {
 		ios_log_file = fopen(path, "w");
 	}
@@ -636,6 +659,9 @@ int main(int argc, char** argv) {
 	if (!Aeron_Init(&config)) {
 		return 1;
 	}
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+	SDL_AddEventWatch(ios_keyboard_toggle, NULL);
+#endif
 	if (!XwaHostConfig_Load(Aeron_GetVfs(), &host_config, config_error, sizeof config_error)) {
 		char message[1536];
 		snprintf(message, sizeof message, "%s\nConfiguration path: %s/config.yaml", config_error,
