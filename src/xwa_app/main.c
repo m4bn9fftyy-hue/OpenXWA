@@ -440,6 +440,10 @@ static int select_game_data(AeronVfs* vfs, char* selected, size_t selected_capac
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_touch.h>
 #include <SDL3/SDL_video.h>
+#include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_timer.h>
+#include "xwa/flight/flight_display.h"
 
 /* iOS: a copy of the log in Documents/openxwa-log.txt (rewritten each
  * launch), so it can be read or shared from the Files app. Aeron's own log
@@ -474,6 +478,150 @@ static bool SDLCALL ios_keyboard_toggle(void* userdata, SDL_Event* event) {
 				SDL_StartTextInput(window);
 			}
 		}
+	}
+	return true;
+}
+
+/* iOS: the menus are mouse-only, and an iPhone has no Esc key, so a
+ * controller stands in. Anywhere: Options/Menu (Start) = Esc. In the menus
+ * (not flying, or a menu open over the flight, or the OpenXWA Options
+ * window): left stick moves the pointer, Cross/A clicks, Circle/B = Esc,
+ * Square/X right-clicks. Sent as ordinary SDL mouse and key events. */
+static float ios_pad_x = -1.0f, ios_pad_y = -1.0f;
+static uint64_t ios_pad_last_ns;
+
+static int ios_pad_menu_mode(void) {
+	if (XwaOptionsWindow_CapturesController())
+		return 0; /* binding a control: leave the buttons alone */
+	return !XwaPort_InFlight() || FlightDisplay_IsFrontendModalActive() || XwaOptionsWindow_Open();
+}
+
+static SDL_Window* ios_pad_window(void) {
+	SDL_Window* window = SDL_GetMouseFocus();
+	if (!window)
+		window = SDL_GetKeyboardFocus();
+	return window;
+}
+
+static void ios_pad_key(SDL_Window* window, int down) {
+	SDL_Event e;
+	SDL_zero(e);
+	e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+	e.key.timestamp = SDL_GetTicksNS();
+	e.key.windowID = window ? SDL_GetWindowID(window) : 0;
+	e.key.scancode = SDL_SCANCODE_ESCAPE;
+	e.key.key = SDLK_ESCAPE;
+	e.key.down = down ? true : false;
+	SDL_PushEvent(&e);
+}
+
+static void ios_pad_place(SDL_Window* window) {
+	if (ios_pad_x < 0.0f) {
+		float mx = 0.0f, my = 0.0f;
+		int w = 0, h = 0;
+		SDL_GetMouseState(&mx, &my);
+		SDL_GetWindowSize(window, &w, &h);
+		ios_pad_x = (mx > 0.0f || my > 0.0f) ? mx : w * 0.5f;
+		ios_pad_y = (mx > 0.0f || my > 0.0f) ? my : h * 0.5f;
+	}
+}
+
+static void ios_pad_click(SDL_Window* window, Uint8 button, int down) {
+	SDL_Event e;
+	ios_pad_place(window);
+	SDL_zero(e);
+	e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+	e.button.timestamp = SDL_GetTicksNS();
+	e.button.windowID = SDL_GetWindowID(window);
+	e.button.button = button;
+	e.button.down = down ? true : false;
+	e.button.clicks = 1;
+	e.button.x = ios_pad_x;
+	e.button.y = ios_pad_y;
+	SDL_PushEvent(&e);
+}
+
+static bool SDLCALL ios_pad_buttons(void* userdata, SDL_Event* event) {
+	(void)userdata;
+	if (event->type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event->type != SDL_EVENT_GAMEPAD_BUTTON_UP)
+		return true;
+	const int down = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+	SDL_Window* window = ios_pad_window();
+	if (!window)
+		return true;
+	switch (event->gbutton.button) {
+		case SDL_GAMEPAD_BUTTON_START:
+			ios_pad_key(window, down);
+			break;
+		case SDL_GAMEPAD_BUTTON_SOUTH:
+			if (ios_pad_menu_mode())
+				ios_pad_click(window, SDL_BUTTON_LEFT, down);
+			break;
+		case SDL_GAMEPAD_BUTTON_WEST:
+			if (ios_pad_menu_mode())
+				ios_pad_click(window, SDL_BUTTON_RIGHT, down);
+			break;
+		case SDL_GAMEPAD_BUTTON_EAST:
+			if (ios_pad_menu_mode())
+				ios_pad_key(window, down);
+			break;
+		default:
+			break;
+	}
+	return true;
+}
+
+/* Each frame: the left stick moves the pointer (half the screen width a
+ * second at full tilt, squared for fine aim near the centre). */
+static void ios_pad_update(void) {
+	const uint64_t now = SDL_GetTicksNS();
+	const float dt = ios_pad_last_ns ? (float)(now - ios_pad_last_ns) / 1e9f : 0.0f;
+	ios_pad_last_ns = now;
+	if (dt <= 0.0f || dt > 0.25f || !ios_pad_menu_mode())
+		return;
+	SDL_Window* window = ios_pad_window();
+	int count = 0;
+	SDL_JoystickID* pads = SDL_GetGamepads(&count);
+	SDL_Gamepad* pad = (pads && count > 0) ? SDL_GetGamepadFromID(pads[0]) : NULL;
+	SDL_free(pads);
+	if (!window || !pad)
+		return;
+	float ax = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
+	float ay = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;
+	const float dead = 0.18f;
+	if (ax > -dead && ax < dead) ax = 0.0f;
+	if (ay > -dead && ay < dead) ay = 0.0f;
+	if (ax == 0.0f && ay == 0.0f)
+		return;
+	ax = (ax < 0.0f ? -1.0f : 1.0f) * ax * ax;
+	ay = (ay < 0.0f ? -1.0f : 1.0f) * ay * ay;
+	int w = 0, h = 0;
+	SDL_GetWindowSize(window, &w, &h);
+	ios_pad_place(window);
+	const float speed = w * 0.5f;
+	const float nx = SDL_clamp(ios_pad_x + ax * speed * dt, 0.0f, (float)(w - 1));
+	const float ny = SDL_clamp(ios_pad_y + ay * speed * dt, 0.0f, (float)(h - 1));
+	SDL_Event e;
+	SDL_zero(e);
+	e.type = SDL_EVENT_MOUSE_MOTION;
+	e.motion.timestamp = now;
+	e.motion.windowID = SDL_GetWindowID(window);
+	e.motion.state = SDL_GetMouseState(NULL, NULL);
+	e.motion.x = nx;
+	e.motion.y = ny;
+	e.motion.xrel = nx - ios_pad_x;
+	e.motion.yrel = ny - ios_pad_y;
+	ios_pad_x = nx;
+	ios_pad_y = ny;
+	SDL_PushEvent(&e);
+}
+
+/* A touch moves the pointer too: start the stick from there. */
+static bool SDLCALL ios_pad_follow_mouse(void* userdata, SDL_Event* event) {
+	(void)userdata;
+	if (event->type == SDL_EVENT_MOUSE_MOTION && event->motion.which != 0) {
+		ios_pad_x = event->motion.x;
+		ios_pad_y = event->motion.y;
 	}
 	return true;
 }
@@ -661,6 +809,8 @@ int main(int argc, char** argv) {
 	}
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 	SDL_AddEventWatch(ios_keyboard_toggle, NULL);
+	SDL_AddEventWatch(ios_pad_buttons, NULL);
+	SDL_AddEventWatch(ios_pad_follow_mouse, NULL);
 #endif
 	if (!XwaHostConfig_Load(Aeron_GetVfs(), &host_config, config_error, sizeof config_error)) {
 		char message[1536];
@@ -874,6 +1024,9 @@ int main(int argc, char** argv) {
 		AeronWindowMode last_window_mode = Aeron_WindowMode();
 		while (!Aeron_QuitRequested() && !XwaPort_ShouldQuit()) {
 			const uint64_t frame_start_us = Aeron_NowUs();
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+			ios_pad_update();
+#endif
 			const int32_t delta_us = Aeron_BeginFrame();
 			/* The film benchmark times the parts of each frame. */
 			const int benchmark_frame = XwaFilmBenchmark_IsPlaying();
